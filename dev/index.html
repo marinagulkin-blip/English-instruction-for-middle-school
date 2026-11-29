@@ -308,6 +308,10 @@ progress::-moz-progress-bar { background: #cfff73; }
 .profile-switcher { margin-bottom: 12px; }
 .profile-switcher h2 { margin-bottom: 10px; }
 .profile-switcher [aria-current="true"] { opacity: 1; border-color: #80659b; }
+.profile-create, .profile-invite { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.profile-invite summary { min-height: 44px; display: list-item; padding: 8px 0; }
+.profile-invite-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-top: 10px; }
+.profile-invite-row input { min-width: 0; border: 1px solid #665174; border-radius: 10px; background: #17111f; color: var(--ink); padding: 8px; }
 .status { color: #e7ccff; }
 .status:empty { display: none; }
 .dictation-feature { --accent: #3a284e; border-color: #5e4674; background: linear-gradient(110deg, #251931, #2d1f3c); margin-block: 12px; }
@@ -1159,7 +1163,7 @@ function save() {
   }
 }
 
-function selectProfile(key, name = '') {
+function selectProfile(key, name = '', destination = 'home') {
   currentProfile = key;
   data = readProfile(key, name);
   active = null;
@@ -1173,7 +1177,7 @@ function selectProfile(key, name = '') {
   } catch {
     storageFailed = true;
   }
-  go('home');
+  go(destination);
 }
 
 function acceptProfileLink() {
@@ -1339,15 +1343,30 @@ function rewards() {
     }).join('') + '</div>';
 }
 
+function profileShare() {
+  if (!currentProfile.startsWith(profilePrefix) || !data.name) return '';
+  const link = new URL('./', location.href);
+  link.hash = new URLSearchParams({ profile: currentProfile.slice(profilePrefix.length), name: data.name }).toString();
+  return '<details class="profile-invite"><summary>קישור לפתיחת הפרופיל במכשיר נוסף</summary>' +
+    '<p class="muted" id="profile-invite-info">במכשיר נוסף נפתח פרופיל מקומי חדש עם אותו שם. ההתקדמות נשמרת בכל דפדפן בנפרד.</p>' +
+    '<div class="profile-invite-row"><input id="profile-invite-link" type="url" dir="ltr" readonly aria-label="קישור לפתיחת הפרופיל" aria-describedby="profile-invite-info" value="' +
+    escapeHtml(link.href) + '">' + action('העתקת קישור', 'data-copy-profile', 'secondary') + '</div>' +
+    '<p class="status" id="profile-invite-status" role="status"></p></details>';
+}
+
 function settings() {
   const keys = profileKeys();
-  const otherProfiles = keys.length > 1 ? '<section class="paper profile-switcher"><h2>בחירת פרופיל</h2><div class="mission-list">' +
+  const list = '<div class="mission-list">' +
     keys.map(key => '<button type="button" class="mission" data-switch-profile="' + escapeHtml(key) + '"' +
     (key === currentProfile ? ' aria-current="true" disabled' : '') + '><span><bdi>' +
     escapeHtml(readProfile(key).name || 'הפרופיל המקורי') + '</bdi></span>' +
-    (key === currentProfile ? '<small>פתוח עכשיו</small>' : '') + '</button>').join('') + '</div></section>' : '';
-  return '<div class="narrow">' + header('הפרופיל שלי', 'השם, ההתקדמות והמספר נשמרים בדפדפן הזה.') +
-    otherProfiles + '<form class="paper form"><label>איך לקרוא לך?<input id="nickname" maxlength="24" autocomplete="off" placeholder="השם או הכינוי שלי" value="' + escapeHtml(data.name) + '"></label>' +
+    (key === currentProfile ? '<small>פתוח עכשיו</small>' : '') + '</button>').join('') + '</div>';
+  return '<div class="narrow">' + header('פרופילים', 'לכל פרופיל יש נקודות והתקדמות משלו בדפדפן הזה.') +
+    '<section class="paper profile-switcher"><h2>בחירת פרופיל</h2>' + list +
+    '<form class="form profile-create" data-create-profile><label for="new-profile-name">שם לפרופיל חדש<input id="new-profile-name" name="profileName" ' +
+    'maxlength="24" autocomplete="off" required aria-describedby="profile-create-status"></label>' +
+    '<button class="action" type="submit">יצירת פרופיל</button><p class="status" id="profile-create-status" role="status"></p></form>' + profileShare() + '</section>' +
+    '<form class="paper form" data-profile-settings><h2>פרטי הפרופיל הפעיל</h2><label>איך לקרוא לך?<input id="nickname" maxlength="24" autocomplete="off" placeholder="השם או הכינוי שלי" value="' + escapeHtml(data.name) + '"></label>' +
     '<label>טלפון של ההורה לשיתוף בוואטסאפ (רשות)<input type="tel" id="phone" dir="ltr" autocomplete="off" placeholder="050-1234567" value="' +
     (data.phone ? '+' + escapeHtml(data.phone) : '') + '" aria-describedby="phone-help"></label><p id="phone-help" class="muted">אפשר להכניס מספר ישראלי או מספר עם קידומת בינלאומית. אחרי משימה מוצלחת תוכלי לפתוח הודעה ולשלוח אותה בוואטסאפ.</p>' +
     '<button class="action" type="submit">לשמור</button><p class="status" id="settings-status" role="status"></p></form></div>';
@@ -1473,6 +1492,19 @@ function normalizePhone(input) {
   return null;
 }
 
+async function copyProfileLink() {
+  const field = document.getElementById('profile-invite-link');
+  const status = document.getElementById('profile-invite-status');
+  try {
+    await navigator.clipboard.writeText(field.value);
+    status.textContent = 'הקישור הועתק.';
+  } catch {
+    field.focus();
+    field.select();
+    status.textContent = 'הקישור מסומן ואפשר להעתיק אותו ידנית.';
+  }
+}
+
 function shareText() {
   return 'יש לי הישג ב־WordQuest! עברתי את המשימה ״' + active.title + '״ עם ' +
     result.score + ' מתוך ' + active.items.length + ' תשובות נכונות בניסיון הראשון. ✨';
@@ -1506,6 +1538,7 @@ document.addEventListener('click', event => {
   const flags = button.dataset;
   if (flags.nav) go(flags.nav);
   else if (flags.switchProfile && profileKeys().includes(flags.switchProfile)) selectProfile(flags.switchProfile);
+  else if ('copyProfile' in flags) void copyProfileLink();
   else if (flags.world) go('learn', flags.world);
   else if (flags.bookUnit) go('bookUnit', flags.bookUnit);
   else if (flags.interest) go('interest', flags.interest);
@@ -1530,7 +1563,22 @@ main.addEventListener('submit', event => {
     submitDictation();
     return;
   }
-  if (page !== 'settings') return;
+  if (event.target.matches('[data-create-profile]')) {
+    event.preventDefault();
+    const field = event.target.elements.profileName;
+    const name = field.value.trim();
+    if (!name) {
+      document.getElementById('profile-create-status').textContent = 'צריך להזין שם לפרופיל.';
+      field.focus();
+      return;
+    }
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+    save();
+    selectProfile(profilePrefix + id, name, 'settings');
+    document.getElementById('profile-create-status').textContent = 'הפרופיל החדש פתוח.';
+    return;
+  }
+  if (!event.target.matches('[data-profile-settings]')) return;
   event.preventDefault();
   const phoneField = document.getElementById('phone');
   const phone = normalizePhone(phoneField.value);
@@ -1543,7 +1591,8 @@ main.addEventListener('submit', event => {
   data.name = document.getElementById('nickname').value.trim().slice(0, 24);
   data.phone = phone;
   save();
-  status.textContent = storageFailed ? 'השינויים יחולו בזמן שהמסך פתוח.' : 'ההגדרות נשמרו.';
+  render();
+  document.getElementById('settings-status').textContent = storageFailed ? 'השינויים יחולו בזמן שהמסך פתוח.' : 'ההגדרות נשמרו.';
 });
 
 window.addEventListener('hashchange', acceptProfileLink);
