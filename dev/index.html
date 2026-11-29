@@ -312,6 +312,15 @@ progress::-moz-progress-bar { background: #cfff73; }
 .profile-invite summary { min-height: 44px; display: list-item; padding: 8px 0; }
 .profile-invite-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-top: 10px; }
 .profile-invite-row input { min-width: 0; border: 1px solid #665174; border-radius: 10px; background: #17111f; color: var(--ink); padding: 8px; }
+.competition-board > p, .competition-board table { margin-top: 10px; }
+.competition-board table { border-collapse: collapse; width: 100%; text-align: start; }
+.competition-board :is(th, td) { text-align: start; border-bottom: 1px solid var(--line); padding: 10px 6px; overflow-wrap: anywhere; }
+.competition-board thead { color: var(--muted); }
+.competition-board td :is(bdi, strong) { display: block; white-space: nowrap; }
+.competition-board td strong, .competition-current th small { color: var(--lime); }
+.competition-current { background: #302240; }
+.competition-board .profile-invite-row { grid-template-columns: minmax(0, 1fr); }
+.competition-board .profile-invite-row button { justify-self: start; text-align: start; }
 .status { color: #e7ccff; }
 .status:empty { display: none; }
 .dictation-feature { --accent: #3a284e; border-color: #5e4674; background: linear-gradient(110deg, #251931, #2d1f3c); margin-block: 12px; }
@@ -332,7 +341,7 @@ progress::-moz-progress-bar { background: #cfff73; }
 .book-section h2 { font-size: 1.25rem; margin-bottom: 9px; }
 .book-audio { margin-top: 17px; padding-block: 9px; }
 .book-audio a { display: inline-flex; align-items: center; }
-.school-links { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.school-links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
 .school-links .action { background: #241c30; border-color: #5c4b70; color: var(--ink); min-width: 0; padding-inline: 6px; }
 .school-links [data-nav="book"] { background: #211d35; }
 .interest-section { margin-top: 16px; }
@@ -916,6 +925,7 @@ function currentDictation() {
 function startDictation(mode) {
   dictationMode = mode;
   if (currentDictation()?.status !== 'running') {
+    if (mode === 'practice') data.dictation.practiceBest = bestDictationPractice(data);
     const order = dictationVerbs.map((_, index) => index);
     for (let index = order.length - 1; index > 0; index--) {
       const other = Math.floor(Math.random() * (index + 1));
@@ -1002,6 +1012,7 @@ function advanceDictation() {
     return;
   }
   round.status = 'done';
+  if (dictationMode === 'practice') data.dictation.practiceBest = bestDictationPractice(data);
   if (dictationMode === 'test') {
     const score = round.rows.filter(row => row.marks.every(Boolean)).length;
     round.earned = 3 * Math.max(0, score - (data.dictation.best ?? 0));
@@ -1089,6 +1100,120 @@ document.addEventListener('click', event => {
   }
 });
 </script>
+  <script>function bestDictationPractice(profile) {
+  const practice = profile.dictation?.practice;
+  const completed = practice?.status === 'done' ? practice.rows.filter(row => row.marks.every(Boolean)).length : 0;
+  return Math.min(dictationVerbs.length, Math.max(profile.dictation?.practiceBest || 0, completed));
+}
+
+function competitionMaximum() {
+  return allLessons.reduce((sum, lesson) => sum + lesson.items.length, dictationVerbs.length);
+}
+
+function profileCompetitionScore(profile) {
+  return allLessons.reduce((score, lesson) =>
+    score + Math.max(0, Math.min(profile.best[lesson.id] || 0, lesson.items.length)), bestDictationPractice(profile));
+}
+
+let receivedScores = {};
+
+function readCompetitionScores() {
+  try {
+    return { ...receivedScores, ...JSON.parse(localStorage.getItem(storageKey + ':competition-scores') || '{}') };
+  } catch {
+    return receivedScores;
+  }
+}
+
+function acceptCompetitionLink() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const id = params.get('competition');
+  if (id === null) return false;
+  const name = params.get('name')?.trim().slice(0, 24);
+  const score = params.get('score');
+  const maximum = competitionMaximum();
+  let message = '';
+  if (id && /^[a-f0-9]{32}$/.test(id) && name && /^\d{1,3}$/.test(score || '') &&
+    params.get('max') === String(maximum) && Number(score) <= maximum) {
+    const scores = readCompetitionScores();
+    if (!scores[id] || Number(score) >= scores[id].score) scores[id] = { name, score: Number(score) };
+    receivedScores = scores;
+    try {
+      localStorage.setItem(storageKey + ':competition-scores', JSON.stringify(scores));
+    } catch { /* Keep accepted scores until the page closes. */ }
+    message = 'התוצאה נוספה ללוח.';
+  } else if (id) {
+    message = 'קישור התוצאה אינו מתאים לאתגר הזה.';
+  }
+  consumeFragment();
+  go('competition');
+  document.getElementById('competition-status').textContent = message;
+  return true;
+}
+
+function competitionPlayers() {
+  const players = new Map(Object.entries(readCompetitionScores()));
+  for (const key of profileKeys()) {
+    const profile = key === currentProfile ? data : readProfile(key);
+    const id = key.startsWith(profilePrefix) ? key.slice(profilePrefix.length) : profile.competitionId || 'local-profile';
+    const received = players.get(id);
+    players.set(id, {
+      name: profile.name || 'הפרופיל המקורי', current: key === currentProfile,
+      score: Math.max(profileCompetitionScore(profile), received?.score || 0)
+    });
+  }
+  return [...players.values()].sort((a, b) => b.score - a.score);
+}
+
+function competitionRemaining() {
+  const lessons = allLessons.filter(lesson => (data.best[lesson.id] || 0) < lesson.items.length);
+  const verbs = bestDictationPractice(data);
+  return '<details class="profile-invite"><summary>מה נשאר לי להשלים?</summary><div class="mission-list">' +
+    lessons.map(lesson => '<button type="button" class="mission" ' + lessonLink(lesson) + '><span>' +
+      mixedText(lesson.title) + '</span><small dir="ltr">' + (data.best[lesson.id] || 0) + '/' + lesson.items.length + '</small></button>').join('') +
+    (verbs < dictationVerbs.length ? '<button type="button" class="mission" data-nav="dictation"><span>כל הפעלים להכתבה</span><small dir="ltr">' +
+      verbs + '/' + dictationVerbs.length + '</small></button>' : '') + '</div></details>';
+}
+
+function competitionView() {
+  const maximum = competitionMaximum();
+  const ownScore = profileCompetitionScore(data);
+  let rank = 0;
+  let previousScore = null;
+  const standings = competitionPlayers().map(({ name, current, score }, index) => {
+    if (score !== previousScore) rank = index + 1;
+    previousScore = score;
+    return '<tr' + (current ? ' class="competition-current"' : '') + '><td>' + rank + '</td><th scope="row"><bdi>' +
+      escapeHtml(name) + '</bdi>' + (current ? ' <small>שלי</small>' : '') + '</th><td><bdi dir="ltr">' +
+      score + ' / ' + maximum + '</bdi>' + (score === maximum ? '<strong>הכול נכון ✓</strong>' : '') + '</td></tr>';
+  }).join('');
+  return '<div class="narrow">' + header('מי פותרת הכול?', 'תחרות לכל הפרופילים ב־WordQuest.') +
+    '<section class="paper competition-board"><h2>לוח התחרות</h2>' +
+    '<p class="muted">סופרים את השיא בכל משימה ועוד עד ' + dictationVerbs.length + ' פעלים נכונים בתרגול ההכתבה המלא.</p>' +
+    '<table><caption class="sr">דירוג לפי תשובות נכונות</caption><thead><tr><th scope="col">מקום</th><th scope="col">פרופיל</th><th scope="col">תשובות נכונות</th></tr></thead><tbody>' + standings + '</tbody></table>' +
+    '<p>התוצאה שלך בדפדפן הזה <bdi dir="ltr">' + ownScore + ' / ' + maximum + '</bdi></p>' +
+    '<div class="action-row">' + action('לכל המשחקים', 'data-nav="learn"') + action('ניהול פרופילים', 'data-nav="settings"', 'secondary') + '</div>' +
+    (ownScore < maximum ? competitionRemaining() : '') +
+    '<details class="profile-invite" id="competition-share"><summary>משחקים בטלפונים שונים?</summary><p class="muted">אפשר לשלוח קישור לתוצאה בוואטסאפ. כשפותחים אותו, התוצאה מצטרפת ללוח בדפדפן שקיבל אותה.</p>' +
+    '<div class="profile-invite-row"><input id="competition-link" type="url" dir="ltr" readonly hidden aria-label="קישור לתוצאה שלי">' +
+    action('העתקת קישור לתוצאה שלי', 'data-copy-competition', 'secondary') + '</div></details>' +
+    '<p class="status" id="competition-status" role="status"></p></section></div>';
+}
+
+async function copyCompetitionLink() {
+  const id = currentProfile.startsWith(profilePrefix) ? currentProfile.slice(profilePrefix.length) :
+    data.competitionId || (data.competitionId = newId());
+  if (data.competitionId) save();
+  const link = new URL('./', location.href);
+  link.hash = new URLSearchParams({
+    competition: id, name: data.name || 'הפרופיל המקורי', score: profileCompetitionScore(data), max: competitionMaximum()
+  }).toString();
+  const field = document.getElementById('competition-link');
+  field.value = link.href;
+  field.hidden = false;
+  await copyLinkField('competition-link', 'competition-status');
+}
+</script>
   <script>const isDevelopment = document.documentElement.dataset.environment === 'development';
 const storageKey = isDevelopment ? 'wordquest-dev-v1' : 'wordquest-v1';
 const profilePrefix = storageKey + ':profile:';
@@ -1128,6 +1253,10 @@ function profileKeys() {
     }
   } catch { /* Profiles already open are available in memory. */ }
   return [...keys];
+}
+
+function newId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 const main = document.querySelector('main');
@@ -1186,11 +1315,18 @@ function acceptProfileLink() {
   const name = invite.get('name')?.trim().slice(0, 24);
   if (!id || !/^[a-f0-9]{32}$/.test(id) || !name) return false;
   selectProfile(profilePrefix + id, name);
-  // Consume the link so reloading after switching profiles keeps the current selection.
+  consumeFragment();
+  return true;
+}
+
+function consumeFragment() {
   try {
     history.replaceState(history.state, '', location.pathname + location.search);
-  } catch { /* The current profile is already open. */ }
-  return true;
+  } catch { /* The destination has already opened. */ }
+}
+
+function openLink() {
+  return acceptCompetitionLink() || acceptProfileLink();
 }
 
 function recommendation() {
@@ -1227,6 +1363,7 @@ function home() {
     action(resume ? 'להמשיך במשימה' : 'מתחילות לשחק', lessonLink(lesson), 'luminous') +
     '</div></section><div class="school-links" role="group" aria-label="תרגול לבית הספר">' +
     action(english('New Directions'), 'data-nav="book"', 'plain') + action('הכנה להכתבה', 'data-nav="dictation"', 'plain') +
+    action('תחרות', 'data-nav="competition"', 'plain') +
     '</div><section class="section interest-section"><div class="section-header"><h2>מה בא לך לשחק?</h2>' +
     '<button type="button" class="link-button" data-nav="learn">כל המשחקים</button></div>' + interestCards() +
     '</section>';
@@ -1321,6 +1458,7 @@ function finishView() {
 
 function progressView() {
   return header('ההתקדמות שלי', 'כל שיפור קטן מצטבר.') + stats() +
+    '<div class="action-row">' + action('ללוח התחרות', 'data-nav="competition"', 'secondary') + '</div>' +
     (data.dictation.best === null ? '' : '<section class="section paper"><div class="section-header"><h2>מבחן ההכתבה</h2>' +
       action('לתרגל שוב', 'data-nav="dictation"', 'secondary') + '</div><p>השיא שלי: ' + data.dictation.best + ' מתוך 10 פעלים מלאים.</p></section>') +
     '<section class="section paper"><div class="section-header"><h2>שיאים אישיים</h2></div>' +
@@ -1372,7 +1510,7 @@ function settings() {
     '<button class="action" type="submit">לשמור</button><p class="status" id="settings-status" role="status"></p></form></div>';
 }
 
-const views = {home, learn, book, bookUnit, interest: interestView, briefing, quiz, result: finishView, progress: progressView, rewards, settings,
+const views = {home, learn, book, bookUnit, interest: interestView, briefing, quiz, result: finishView, progress: progressView, competition: competitionView, rewards, settings,
   dictation: dictationHub, dictationRound: dictationRoundView, dictationResult: dictationResultView};
 
 function render(focus = '') {
@@ -1380,7 +1518,8 @@ function render(focus = '') {
   document.getElementById('balance').textContent = data.coins;
   document.getElementById('avatar').textContent = prizes.find(prize => prize.id === data.equipped)?.icon || '🎧';
   document.querySelectorAll('.navigation button').forEach(button => {
-    const selected = button.dataset.nav === page || (['book', 'bookUnit', 'interest', 'briefing', 'quiz', 'result', 'dictation', 'dictationRound', 'dictationResult'].includes(page) && button.dataset.nav === 'learn');
+    const selected = button.dataset.nav === page || (page === 'competition' && button.dataset.nav === 'progress') ||
+      (['book', 'bookUnit', 'interest', 'briefing', 'quiz', 'result', 'dictation', 'dictationRound', 'dictationResult'].includes(page) && button.dataset.nav === 'learn');
     if (selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
@@ -1493,8 +1632,12 @@ function normalizePhone(input) {
 }
 
 async function copyProfileLink() {
-  const field = document.getElementById('profile-invite-link');
-  const status = document.getElementById('profile-invite-status');
+  await copyLinkField('profile-invite-link', 'profile-invite-status');
+}
+
+async function copyLinkField(fieldId, statusId) {
+  const field = document.getElementById(fieldId);
+  const status = document.getElementById(statusId);
   try {
     await navigator.clipboard.writeText(field.value);
     status.textContent = 'הקישור הועתק.';
@@ -1539,6 +1682,7 @@ document.addEventListener('click', event => {
   if (flags.nav) go(flags.nav);
   else if (flags.switchProfile && profileKeys().includes(flags.switchProfile)) selectProfile(flags.switchProfile);
   else if ('copyProfile' in flags) void copyProfileLink();
+  else if ('copyCompetition' in flags) void copyCompetitionLink();
   else if (flags.world) go('learn', flags.world);
   else if (flags.bookUnit) go('bookUnit', flags.bookUnit);
   else if (flags.interest) go('interest', flags.interest);
@@ -1572,9 +1716,8 @@ main.addEventListener('submit', event => {
       field.focus();
       return;
     }
-    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
     save();
-    selectProfile(profilePrefix + id, name, 'settings');
+    selectProfile(profilePrefix + newId(), name, 'settings');
     document.getElementById('profile-create-status').textContent = 'הפרופיל החדש פתוח.';
     return;
   }
@@ -1595,8 +1738,8 @@ main.addEventListener('submit', event => {
   document.getElementById('settings-status').textContent = storageFailed ? 'השינויים יחולו בזמן שהמסך פתוח.' : 'ההגדרות נשמרו.';
 });
 
-window.addEventListener('hashchange', acceptProfileLink);
-if (!acceptProfileLink()) render();
+window.addEventListener('hashchange', openLink);
+if (!openLink()) render();
 </script>
 </body>
 </html>
